@@ -70,7 +70,7 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
 
       <div className="flex-1" />
 
-      <div className={cn("flex shrink-0 items-center gap-2.5 border-t border-line py-2.5", collapsed ? "justify-center px-0" : "px-3")}>
+      <div className={cn("flex shrink-0 items-center gap-2.5 border-t border-line py-2.5", collapsed ? "flex-col justify-center px-0" : "px-3")}>
         <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-md bg-green font-mono text-[10px] font-bold">
           AD
         </span>
@@ -96,6 +96,17 @@ export function Sidebar({ collapsed }: { collapsed: boolean }) {
               items={[{ label: "Sign out", icon: LogOut, onSelect: () => guardedAction(() => void signOut()) }]}
             />
           </>
+        )}
+        {collapsed && (
+          <button
+            type="button"
+            aria-label="Sign out"
+            title="Sign out"
+            onClick={() => guardedAction(() => void signOut())}
+            className="cursor-pointer rounded-sm p-1 text-muted hover:bg-hover hover:text-ink"
+          >
+            <LogOut size={14} aria-hidden />
+          </button>
         )}
       </div>
 
