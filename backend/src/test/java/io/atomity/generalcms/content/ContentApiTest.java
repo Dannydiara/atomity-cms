@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.atomity.generalcms.IntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.util.HashMap;
 import java.util.List;
@@ -252,6 +253,33 @@ class ContentApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.errors[0].message").value(containsString("fields.applyUrl")))
                 .andExpect(jsonPath("$.errors[0].message").value(containsString("fields.employmentType")))
                 .andExpect(jsonPath("$.errors[0].message").value(containsString("fields.bogus")));
+    }
+
+    @Test
+    void internationalizedApplyUrlIsStoredAsEnteredAndPublished() throws Exception {
+        String url = "https://bücher.example/jobs?ref=atomity";
+        Map<String, Object> fields = new HashMap<>(VALID_FIELDS.get("career"));
+        fields.put("applyUrl", url);
+        ResultActions created = call(post("/api/v1/posts"), body("career", "Unicode apply URL", fields))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.fields.applyUrl").value(url));
+        JsonNode item = data(created);
+        call(post("/api/v1/posts/" + item.path("id").asText() + "/publish")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/content/career/slug/" + item.path("slug").asText()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fields.applyUrl").value(url));
+    }
+
+    @Test
+    void malformedInternationalizedApplyUrlsAreRejected() throws Exception {
+        for (String url : List.of("https://bücher..example/jobs", "https://bücher.example:abc/jobs", "ftp://bücher.example/jobs")) {
+            Map<String, Object> fields = new HashMap<>(VALID_FIELDS.get("career"));
+            fields.put("applyUrl", url);
+            call(post("/api/v1/posts"), body("career", "Bad apply URL", fields))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].errorCode").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.errors[0].message").value(containsString("fields.applyUrl")));
+        }
     }
 
     @Test

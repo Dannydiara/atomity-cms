@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.atomity.generalcms.shared.ApiException;
 import io.atomity.generalcms.shared.NulCharacters;
 
+import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.LocalDate;
@@ -135,10 +136,48 @@ public final class FieldValidator {
         try {
             URI uri = new URI(text);
             String scheme = uri.getScheme();
+            if (uri.getHost() == null) {
+                uri = withAsciiHost(text, uri);
+            }
             return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
                     && uri.getHost() != null && !uri.getHost().isBlank();
         } catch (URISyntaxException e) {
             return false;
         }
+    }
+
+    /**
+     * {@link URI} only finds a host when it is ASCII, so an internationalized domain name such as
+     * {@code bücher.example} has none. This parses the URL again with only the hostname converted to
+     * its ASCII (Punycode) form; user info, port, path, query and fragment are kept as they are. The
+     * converted URL is only used for validation: the value is stored as it was entered. Returns
+     * {@code uri} unchanged when there is no hostname to convert or it can't be converted.
+     */
+    private static URI withAsciiHost(String text, URI uri) throws URISyntaxException {
+        String authority = uri.getRawAuthority();
+        String scheme = uri.getScheme();
+        if (authority == null || scheme == null) {
+            return uri;
+        }
+        int authorityStart = scheme.length() + "://".length();
+        if (!text.startsWith("//", scheme.length() + 1) || !text.startsWith(authority, authorityStart)) {
+            return uri;
+        }
+        int hostStart = authority.lastIndexOf('@') + 1;
+        int portStart = authority.indexOf(':', hostStart);
+        int hostEnd = portStart < 0 ? authority.length() : portStart;
+        String host = authority.substring(hostStart, hostEnd);
+        String asciiHost;
+        try {
+            asciiHost = IDN.toASCII(host);
+        } catch (IllegalArgumentException e) {
+            return uri;
+        }
+        if (asciiHost.equals(host)) {
+            return uri;
+        }
+        String asciiAuthority = authority.substring(0, hostStart) + asciiHost + authority.substring(hostEnd);
+        return new URI(text.substring(0, authorityStart) + asciiAuthority
+                + text.substring(authorityStart + authority.length()));
     }
 }
