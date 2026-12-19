@@ -239,13 +239,21 @@ function MediaDetailDialog({ media, onClose, onChanged }: { media: Media; onClos
             label="Alt text"
             htmlFor="media-alt"
             count={{ current: alt.length, max: maxAltTextLength }}
-            hint="Describes the image for screen readers and search engines."
+            hint={
+              <>
+                <span role="status" className="font-medium text-ink">
+                  {saving ? "Saving alt text… Editing is temporarily locked." : ""}
+                </span>
+                {!saving && "Describes the image for screen readers and search engines."}
+              </>
+            }
             error={altTextTooLong ? `Alt text must be at most ${maxAltTextLength} characters.` : undefined}
           >
             <textarea
               id="media-alt"
               rows={3}
-              className="input"
+              className="input read-only:bg-subtle"
+              readOnly={saving}
               value={alt}
               onChange={(e) => setAlt(e.target.value)}
               aria-invalid={altTextTooLong}
