@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Archive, ArrowLeft, CircleAlert, Copy, EllipsisVertical, FileQuestion, RefreshCw, Send, Trash2, Undo2 } from "lucide-react";
@@ -208,6 +208,26 @@ function ContentEditor({
 
   const savingRef = useRef(false);
   const duplicatingRef = useRef(false);
+  const editorRootRef = useRef<HTMLDivElement>(null);
+  const actionBarRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const editorRoot = editorRootRef.current;
+    const actionBar = actionBarRef.current;
+    if (!editorRoot || !actionBar) return;
+
+    const updateActionBarHeight = () => {
+      const height = Math.ceil(actionBar.getBoundingClientRect().height);
+      if (height > 0) editorRoot.style.setProperty("--editor-actionbar-h", `${height}px`);
+    };
+
+    updateActionBarHeight();
+    if (typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(updateActionBarHeight);
+    observer.observe(actionBar, { box: "border-box" });
+    return () => observer.disconnect();
+  }, []);
 
   const initialForm = initial ? formFromPost(initial, findType(types, initial.type)) : emptyForm(startTypeKey);
   const [form, setForm] = useState<EditorForm>(initialForm);
@@ -476,9 +496,9 @@ function ContentEditor({
 
 
   return (
-    <div className="flex flex-col">
+    <div ref={editorRootRef} className="flex flex-col">
       {/* Action bar */}
-      <div className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-page/95 px-[var(--page-pad)] py-2.5 backdrop-blur">
+      <div ref={actionBarRef} className="sticky top-0 z-20 flex flex-wrap items-center gap-3 border-b border-line bg-page/95 px-[var(--page-pad)] py-2.5 backdrop-blur">
         <GuardedLink href={listHref} className="flex items-center gap-1.5 text-[12px] font-semibold text-secondary hover:text-ink">
           <ArrowLeft size={14} aria-hidden /> Content
         </GuardedLink>
@@ -488,7 +508,7 @@ function ContentEditor({
           {saveState}
         </span>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           {status === "PUBLISHED" ? (
             <>
               <button

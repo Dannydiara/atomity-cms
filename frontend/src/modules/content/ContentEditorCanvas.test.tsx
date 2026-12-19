@@ -157,6 +157,47 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
+describe("ContentEditorCanvas action bar height", () => {
+  it("updates the sticky offset after the action bar resizes and cleans up the observer", async () => {
+    let height = 53;
+    let onResize: ResizeObserverCallback | undefined;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => new DOMRect(0, 0, 305, height));
+
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) {
+        onResize = callback;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    });
+
+    try {
+      const { unmount } = render(<ContentEditorCanvas contentId="p1" />);
+      const save = await screen.findByRole("button", { name: "Save draft" });
+      const actionBar = save.closest(".sticky");
+      const editor = actionBar?.parentElement;
+
+      expect(observe).toHaveBeenCalledWith(actionBar, { box: "border-box" });
+      expect(editor?.style.getPropertyValue("--editor-actionbar-h")).toBe("53px");
+
+      height = 87.25;
+      await act(async () => {
+        onResize?.([], { observe, disconnect } as unknown as ResizeObserver);
+      });
+      expect(editor?.style.getPropertyValue("--editor-actionbar-h")).toBe("88px");
+
+      unmount();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      bounds.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("ContentEdiorCanvas : Issue #4", () => {
   it("saves normally when Ctrl+S is pressed once", async () => {
     // step 1: Mock a successfull backend response;
