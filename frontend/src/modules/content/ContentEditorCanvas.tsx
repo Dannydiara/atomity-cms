@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Archive, ArrowLeft, CircleAlert, EllipsisVertical, FileQuestion, RefreshCw, Send, Trash2, Undo2 } from "lucide-react";
+import { Archive, ArrowLeft, CircleAlert, Copy, EllipsisVertical, FileQuestion, RefreshCw, Send, Trash2, Undo2 } from "lucide-react";
 import { GuardedLink, useBlockNavigation } from "@/components/shell/NavigationGuard";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -18,7 +18,7 @@ import { countWords, isDocEmpty } from "@/lib/content";
 import { timeAgo } from "@/lib/format";
 import { ApiError } from "@/types/api";
 import { POST_LIMITS, type ContentTypeDefinition, type Post } from "@/types/post";
-import { archivePost, createPost, deletePost, getContentTypes, getPost, publishPost, unpublishPost, updatePost } from "./api";
+import { archivePost, createPost, deletePost, duplicatePost, getContentTypes, getPost, publishPost, unpublishPost, updatePost } from "./api";
 import { describeError, type Failure } from "./errors";
 import { EditorSidebar, type EditorMeta } from "./EditorSidebar";
 import {
@@ -40,7 +40,7 @@ import {
   type EditorForm,
   type FormFieldValue, InvalidTarget, firstInvalidTarget, FormErrors,
 } from "./form";
-import { LIST_PATH } from "./listParams";
+import { editorHref, LIST_PATH } from "./listParams";
 import { RichTextEditor } from "./RichTextEditor";
 import {
   readRecoveryDraft,
@@ -62,17 +62,31 @@ export interface ContentEditorCanvasProps {
 }
 const EMPTY_ERRORS: FormErrors = { fields: {} };
 function PostActionsMenu({
+  canDuplicate,
+  duplicateDisabled,
+  onDuplicate,
   canArchive,
   onArchive,
   canDelete,
   onDelete,
 }: {
+  canDuplicate: boolean;
+  duplicateDisabled?: boolean;
+  onDuplicate: () => void;
   canArchive: boolean;
   onArchive: () => void;
   canDelete: boolean;
   onDelete: () => void;
 }) {
   const items: (MenuItem | "separator")[] = [];
+  if (canDuplicate) {
+    items.push({
+      label: "Duplicate",
+      icon: Copy,
+      disabled: duplicateDisabled,
+      onSelect: onDuplicate,
+    });
+  }
   if (canArchive) {
     items.push({
       label: "Archive",
@@ -167,7 +181,7 @@ export function ContentEditorCanvas({ contentId, initialType, listHref = LIST_PA
   );
 }
 
-type Busy = "save" | "publish" | "status" | null;
+type Busy = "save" | "publish" | "status" | "duplicate" | null;
 
 interface Banner {
   kind: "conflict" | "not-publishable" | "validation";
@@ -193,6 +207,7 @@ function ContentEditor({
   const toast = useToast();
 
   const savingRef = useRef(false);
+  const duplicatingRef = useRef(false);
 
   const initialForm = initial ? formFromPost(initial, findType(types, initial.type)) : emptyForm(startTypeKey);
   const [form, setForm] = useState<EditorForm>(initialForm);
@@ -204,6 +219,7 @@ function ContentEditor({
   const [banner, setBanner] = useState<Banner | null>(null);
   const [slugError, setSlugError] = useState<string | undefined>();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingDuplicate, setConfirmingDuplicate] = useState(false);
   const [focusRequest, setFocusRequest] = useState<{ includePublishProblems: boolean } | null>(null);
   const handledFocusRef = useRef<{ includePublishProblems: boolean } | null>(null);
   const [restoreCount, setRestoreCount] = useState(0);
@@ -283,6 +299,9 @@ function ContentEditor({
       setBanner({ kind: failure.kind, message: failure.message });
     } else {
       toast.error(failure.message);
+    }
+    if (failure.kind === "conflict") {
+      setConfirmingDuplicate(false);
     }
     if (failure.kind === "slug-taken"){ setSlugError(failure.message);
       setFocusRequest({includePublishProblems: false});
@@ -395,6 +414,33 @@ function ContentEditor({
     void changeStatus(publishPost, "Published.", "publish");
   };
 
+  /** Duplicates the last saved server version of the item and opens the new draft. */
+  const duplicate = async (options: { rethrow?: boolean } = {}) => {
+    if (!post || duplicatingRef.current || locked) return;
+    duplicatingRef.current = true;
+    setBusy("duplicate");
+    try {
+      const copy = await duplicatePost(post.id);
+      toast.success("Duplicate created.");
+      router.push(editorHref(copy.id, listHref));
+    } catch (error) {
+      reportFailure(describeError(error, type));
+      if (options.rethrow) throw error;
+    } finally {
+      setBusy(null);
+      duplicatingRef.current = false;
+    }
+  };
+
+  const requestDuplicate = () => {
+    if (!post || duplicatingRef.current || locked) return;
+    if (dirty) {
+      setConfirmingDuplicate(true);
+      return;
+    }
+    void duplicate();
+  };
+
   const confirmDelete = async () => {
     if (!post) return;
     try {
@@ -494,6 +540,9 @@ function ContentEditor({
           )}
           {post && (
             <PostActionsMenu
+              canDuplicate
+              duplicateDisabled={locked}
+              onDuplicate={requestDuplicate}
               canArchive={status !== "ARCHIVED"}
               onArchive={() =>
                 void changeStatus(archivePost, "Archived.", "status")
@@ -606,6 +655,16 @@ function ContentEditor({
           />
         </aside>
       </div>
+
+      {confirmingDuplicate && post && (
+        <ConfirmDialog
+          title="Duplicate saved version?"
+          message="Duplication uses the last saved server version. Your current unsaved edits won't be included in the copy, and this item's recovery draft will be kept."
+          confirmLabel="Duplicate"
+          onConfirm={() => duplicate({ rethrow: true })}
+          onClose={() => setConfirmingDuplicate(false)}
+        />
+      )}
 
       {confirmingDelete && post && (
         <ConfirmDialog

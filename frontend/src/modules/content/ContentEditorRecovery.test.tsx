@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   unpublishPost: vi.fn(),
   archivePost: vi.fn(),
   deletePost: vi.fn(),
+  duplicatePost: vi.fn(),
 }));
 const router = vi.hoisted(() => ({
   replace: vi.fn(),

@@ -25,10 +25,16 @@ const api = vi.hoisted(() => ({
   unpublishPost: vi.fn(),
   archivePost: vi.fn(),
   deletePost: vi.fn(),
+  duplicatePost: vi.fn(),
 }));
 const router = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
+}));
+const toast = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
 }));
 vi.mock("./api", () => api);
 vi.mock("next/navigation", () => ({
@@ -42,7 +48,7 @@ vi.mock("@/hooks/useUnsavedChangesWarning", () => ({
   useUnsavedChangesWarning: () => {},
 }));
 vi.mock("@/components/ui/Toast", () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }),
+  useToast: () => toast,
 }));
 vi.mock("./EditorSidebar", () => ({
   EditorSidebar: ({
@@ -1245,5 +1251,260 @@ describe("ContentEditorCanvas : returning to the list", () => {
 
     const link = await screen.findByRole("link", { name: "Back to content" });
     expect(link.getAttribute("href")).toBe("/content");
+  });
+});
+
+describe("ContentEditorCanvas : duplicate action (Issue #88)", () => {
+  const LIST_VIEW = "/content?type=news&status=DRAFT&q=audit&page=2";
+
+  it.each(["DRAFT", "PUBLISHED", "ARCHIVED"] as const)(
+    "shows Duplicate in More actions for an existing %s post",
+    async (status) => {
+      api.getPost.mockResolvedValue(post({ status }));
+      await loadEditor();
+
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      expect(screen.getByRole("menuitem", { name: "Duplicate" })).toBeTruthy();
+    },
+  );
+
+  it("does not show Duplicate for a new, unsaved content item", async () => {
+    render(<ContentEditorCanvas initialType="news" />);
+    await screen.findByRole("textbox", { name: "Title" });
+
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
+  });
+
+  it("duplicates a clean post, shows success toast, and navigates with router.push preserving listHref", async () => {
+    api.getPost.mockResolvedValue(post({ status: "DRAFT" }));
+    api.duplicatePost.mockResolvedValue(post({ id: "p-copy", slug: "hello-copy", status: "DRAFT" }));
+
+    render(<ContentEditorCanvas contentId="p1" listHref={LIST_VIEW} />);
+    await screen.findByRole("textbox", { name: "Title" });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+
+    await waitFor(() => {
+      expect(api.duplicatePost).toHaveBeenCalledTimes(1);
+      expect(api.duplicatePost).toHaveBeenCalledWith("p1");
+    });
+    expect(api.updatePost).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("Duplicate created.");
+    expect(router.push).toHaveBeenCalledWith(
+      `/content/p-copy?returnTo=${encodeURIComponent(LIST_VIEW)}`,
+    );
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("prompts for confirmation when dirty, does not duplicate on Cancel, and preserves unsaved edits", async () => {
+    api.getPost.mockResolvedValue(post({ status: "DRAFT" }));
+    await loadEditor();
+
+    editTitle("Unsaved Draft Title");
+    await waitFor(() => {
+      expect(readRecoveryDraft("p1")?.form.title).toBe("Unsaved Draft Title");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByText("Duplicate saved version?")).toBeTruthy();
+    expect(screen.getByText(/last saved server version/i)).toBeTruthy();
+    expect(screen.getByText(/unsaved edits won't be included/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.duplicatePost).not.toHaveBeenCalled();
+    expect(api.updatePost).not.toHaveBeenCalled();
+    expect(titleValue()).toBe("Unsaved Draft Title");
+    expect(readRecoveryDraft("p1")?.form.title).toBe("Unsaved Draft Title");
+  });
+
+  it("duplicates a dirty draft after confirmation without calling updatePost and preserves recovery draft", async () => {
+    api.getPost.mockResolvedValue(post({ status: "DRAFT" }));
+    api.duplicatePost.mockResolvedValue(post({ id: "p-copy", slug: "hello-copy", status: "DRAFT" }));
+
+    await loadEditor();
+    editTitle("Unsaved Draft Title");
+    await waitFor(() => {
+      expect(readRecoveryDraft("p1")?.form.title).toBe("Unsaved Draft Title");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+
+    await waitFor(() => {
+      expect(api.duplicatePost).toHaveBeenCalledTimes(1);
+      expect(api.duplicatePost).toHaveBeenCalledWith("p1");
+    });
+    expect(api.updatePost).not.toHaveBeenCalled();
+    expect(readRecoveryDraft("p1")?.form.title).toBe("Unsaved Draft Title");
+    expect(router.push).toHaveBeenCalledWith("/content/p-copy");
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("duplicates a published post with unsaved edits without saving changes to the live item", async () => {
+    api.getPost.mockResolvedValue(post({ status: "PUBLISHED", publishedAt: "2026-01-02T00:00:00Z" }));
+    api.duplicatePost.mockResolvedValue(post({ id: "p-pub-copy", slug: "hello-copy", status: "DRAFT" }));
+
+    await loadEditor();
+    editTitle("Unpublished Live Edit");
+    await waitFor(() => {
+      expect(readRecoveryDraft("p1")?.form.title).toBe("Unpublished Live Edit");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+
+    await waitFor(() => {
+      expect(api.duplicatePost).toHaveBeenCalledTimes(1);
+      expect(api.duplicatePost).toHaveBeenCalledWith("p1");
+    });
+    expect(api.updatePost).not.toHaveBeenCalled();
+    expect(readRecoveryDraft("p1")?.form.title).toBe("Unpublished Live Edit");
+    expect(router.push).toHaveBeenCalledWith("/content/p-pub-copy");
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("disables Duplicate, blocks repeated requests, and does not show Saving… while duplicating", async () => {
+    const req = deferred<Post>();
+    api.duplicatePost.mockReturnValueOnce(req.promise);
+
+    await loadEditor();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+
+    expect(api.duplicatePost).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Saving…")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const duplicateItem = screen.getByRole("menuitem", { name: "Duplicate" }) as HTMLButtonElement;
+    expect(duplicateItem.disabled).toBe(true);
+    fireEvent.click(duplicateItem);
+    expect(api.duplicatePost).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      req.resolve(post({ id: "p-copy", slug: "hello-copy", status: "DRAFT" }));
+      await req.promise;
+    });
+
+    expect(router.push).toHaveBeenCalledWith("/content/p-copy");
+  });
+
+  it("keeps the user on the editor, shows error feedback, preserves recovery draft, and allows retry after failure", async () => {
+    storePendingDraft("p1", "Kept Recovery Draft");
+    api.duplicatePost
+      .mockRejectedValueOnce(new Error("Server unavailable"))
+      .mockResolvedValueOnce(post({ id: "p-copy", slug: "hello-copy", status: "DRAFT" }));
+
+    await loadEditor();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+
+    await waitFor(() => {
+      expect(api.duplicatePost).toHaveBeenCalledTimes(1);
+      expect(toast.error).toHaveBeenCalledWith("Server unavailable");
+    });
+    expect(router.push).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Title" })).toBeTruthy();
+    expect(readRecoveryDraft("p1")?.form.title).toBe("Kept Recovery Draft");
+
+    // Retry succeeds.
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+
+    await waitFor(() => {
+      expect(api.duplicatePost).toHaveBeenCalledTimes(2);
+    });
+    expect(router.push).toHaveBeenCalledWith("/content/p-copy");
+  });
+
+  it("keeps the dirty confirmation dialog open on failure, preserves edits and recovery draft, and allows retry", async () => {
+    api.duplicatePost
+      .mockRejectedValueOnce(new Error("Network error"))
+      .mockResolvedValueOnce(post({ id: "p-copy", slug: "hello-copy", status: "DRAFT" }));
+
+    await loadEditor();
+    editTitle("Dirty Title Before Error");
+    await waitFor(() => {
+      expect(readRecoveryDraft("p1")?.form.title).toBe("Dirty Title Before Error");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+
+    await waitFor(() => {
+      expect(api.duplicatePost).toHaveBeenCalledTimes(1);
+      expect(toast.error).toHaveBeenCalledWith("Network error");
+    });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(titleValue()).toBe("Dirty Title Before Error");
+    expect(readRecoveryDraft("p1")?.form.title).toBe("Dirty Title Before Error");
+
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => {
+      expect(api.duplicatePost).toHaveBeenCalledTimes(2);
+    });
+    expect(router.push).toHaveBeenCalledWith("/content/p-copy");
+  });
+
+  it("disables Duplicate during an existing version conflict", async () => {
+    api.updatePost.mockRejectedValue(
+      new ApiError("VERSION_CONFLICT", "The article has been modified by another editor.", 409),
+    );
+
+    await loadEditor();
+    editTitle("Conflicting Edit");
+    pressSaveShortcut();
+
+    expect(await screen.findByText("Newer version available")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const duplicateItem = screen.getByRole("menuitem", { name: "Duplicate" }) as HTMLButtonElement;
+    expect(duplicateItem.disabled).toBe(true);
+    fireEvent.click(duplicateItem);
+    expect(api.duplicatePost).not.toHaveBeenCalled();
+  });
+
+  it("closes the duplicate confirmation dialog and preserves edits if a version conflict occurs while open", async () => {
+    api.updatePost.mockRejectedValue(
+      new ApiError("VERSION_CONFLICT", "The article has been modified by another editor.", 409),
+    );
+
+    await loadEditor();
+    editTitle("Dirty Title");
+    await waitFor(() => {
+      expect(readRecoveryDraft("p1")?.form.title).toBe("Dirty Title");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    // Trigger a conflict via Ctrl+S while the modal is open.
+    pressSaveShortcut();
+    expect(await screen.findByText("Newer version available")).toBeTruthy();
+
+    // The misleading dialog closes immediately so the conflict warning is clearly visible.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(api.duplicatePost).not.toHaveBeenCalled();
+    expect(titleValue()).toBe("Dirty Title");
+    expect(readRecoveryDraft("p1")?.form.title).toBe("Dirty Title");
+    expect(screen.getByRole("button", { name: "Reload latest" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const duplicateItem = screen.getByRole("menuitem", { name: "Duplicate" }) as HTMLButtonElement;
+    expect(duplicateItem.disabled).toBe(true);
   });
 });

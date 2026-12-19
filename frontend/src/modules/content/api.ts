@@ -35,6 +35,11 @@ export function createPost(input: PostInput): Promise<Post> {
   return apiJson("POST", "/posts", input);
 }
 
+/** POST /api/v1/posts/{id}/duplicate — creates a draft copy with a unique `-copy` slug. */
+export function duplicatePost(id: string): Promise<Post> {
+  return api("POST", `/posts/${id}/duplicate`);
+}
+
 /**
  * PUT /api/v1/posts/{id}
  * `input.version` is the one the editor loaded; a mismatch means someone else saved in
