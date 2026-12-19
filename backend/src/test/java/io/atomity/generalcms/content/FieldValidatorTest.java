@@ -76,6 +76,29 @@ class FieldValidatorTest {
         }
     }
 
+    /** IDN mapping turns these full-width characters into / : @ ? #; they must not become URL delimiters. */
+    @Test
+    void fullWidthDelimitersInTheHostnameAreRejected() {
+        for (String url : List.of(
+                "https://evil.example\uFF0F.trusted.example/x",
+                "https://example.org\uFF1A8080",
+                "https://user\uFF20evil.example/",
+                "https://example.org\uFF1Fq=1",
+                "https://example.org\uFF03top",
+                "https://bücher.example\uFF0F.trusted.example/x",
+                "https://bücher.example\uFF1A8080/jobs")) {
+            assertThat(accepted(url)).as(url).isFalse();
+        }
+    }
+
+    @Test
+    void otherUrlShapesWithUnicodeHostnames() {
+        assertThat(accepted("HTTPS://bücher.example/jobs")).isTrue();
+        String encoded = "https://bücher.example/jobs%20list?q=a%26b&name=J%C3%BCrgen";
+        assertThat(storedApplyUrl(encoded)).isEqualTo(encoded);
+        assertThat(accepted("http://[2001:db8::1]:8080/apply")).isTrue();
+    }
+
     @Test
     void asciiUrlsBehaveAsBefore() {
         assertThat(storedApplyUrl("https://example.org/apply?x=1#y")).isEqualTo("https://example.org/apply?x=1#y");

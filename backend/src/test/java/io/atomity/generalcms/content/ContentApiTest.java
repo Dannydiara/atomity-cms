@@ -272,7 +272,8 @@ class ContentApiTest extends IntegrationTest {
 
     @Test
     void malformedInternationalizedApplyUrlsAreRejected() throws Exception {
-        for (String url : List.of("https://bücher..example/jobs", "https://bücher.example:abc/jobs", "ftp://bücher.example/jobs")) {
+        for (String url : List.of("https://bücher..example/jobs", "https://bücher.example:abc/jobs", "ftp://bücher.example/jobs",
+                "https://evil.example\uFF0F.trusted.example/x", "https://example.org\uFF1A8080")) {
             Map<String, Object> fields = new HashMap<>(VALID_FIELDS.get("career"));
             fields.put("applyUrl", url);
             call(post("/api/v1/posts"), body("career", "Bad apply URL", fields))

@@ -169,7 +169,9 @@ public final class FieldValidator {
         String host = authority.substring(hostStart, hostEnd);
         String asciiHost;
         try {
-            asciiHost = IDN.toASCII(host);
+            // STD3 rules allow only letters, digits and hyphens in each converted label, so a character
+            // that maps to a delimiter (full-width ／ ： ＠ ？ ＃) is rejected instead of becoming one.
+            asciiHost = IDN.toASCII(host, IDN.USE_STD3_ASCII_RULES);
         } catch (IllegalArgumentException e) {
             return uri;
         }
